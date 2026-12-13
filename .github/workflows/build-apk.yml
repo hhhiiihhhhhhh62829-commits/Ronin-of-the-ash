@@ -20,17 +20,37 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 36.1 and Build Tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install "platform-tools" "build-tools;36.0.0" "platforms;android-36.1" || sdkmanager --install "platform-tools" "build-tools;36.0.0" "platforms;android-36"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare debug keystore from base64
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Grant executable permission to gradlew
         run: chmod +x gradlew
 
+      - name: Run Unit Tests
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --tests "com.example.RoninCombatAndPhysicsTest" --tests "com.example.ArmoryAndMultiplayerTest" --tests "com.example.ForestStageAndGlbTest" --no-daemon
+
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
 
       - name: Upload Ronin of the Ash APK
         uses: actions/upload-artifact@v4
         with:
           name: Ronin-of-the-Ash-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

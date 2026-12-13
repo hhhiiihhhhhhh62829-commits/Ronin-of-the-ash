@@ -155,6 +155,7 @@ class ShrineRenderer(
     private var fpsFrames = 0
     private var firstFrameDrawn = false
     private var deferredInitStep = 0
+    private var clothGlReady = false
 
     // PBR shader uniform locations
     private var uModel = -1
@@ -209,6 +210,15 @@ class ShrineRenderer(
     private var uGrassCharPos = -1
     private var uGrassCamPos = -1
 
+    // Beam, Trail & Particle shader uniforms
+    private var uBeamModel = -1
+    private var uBeamVP = -1
+    private var uBeamCam = -1
+    private var uBeamTime = -1
+    private var uTrailVP = -1
+    private var uParticleVP = -1
+    private var uParticleScreenScale = -1
+
     private val lanternPosFlat = FloatArray(16)
     private val lanternColFlat = FloatArray(12)
     private val charPosFlat = FloatArray(9)
@@ -218,41 +228,80 @@ class ShrineRenderer(
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glCullFace(GLES30.GL_BACK)
 
-        // Compile only the primary PBR shader before Frame 1 so SurfaceView finishes well under 1000ms SurfaceSyncGroup timeout
-        pbrProgram = ShaderCompiler.compileProgram(ShrineShaders.PBR_VERTEX, ShrineShaders.PBR_FRAGMENT)
-        cachePbrUniforms()
-        envProbeTex = EnvProbeBuilder.createMoonlitCubemap(32)
-        initReflectionFbo()
-
-        arenaFloor = ShrineMeshes.createArenaFloor(20f)
-        toriiGate = ShrineMeshes.createToriiGate()
-        stoneLantern = ShrineMeshes.createStoneLantern()
-        pineTree = ShrineMeshes.createPineTree()
-        mountainRing = ShrineMeshes.createMountainRing()
-        moonSphere = ShrineMeshes.createMoonSphere()
-
-        roninTorso = ShrineMeshes.createTorsoMesh(isEnemy = false, isBoss = false)
-        roninHead = ShrineMeshes.createRoninHeadAndKasa()
-        roninArmorLimb = ShrineMeshes.createLimbMesh(MaterialId.RONIN_ARMOR)
-        roninKatana = ShrineMeshes.createKatanaMesh(1.18f, isEnemy = false)
-
-        enemyTorso = ShrineMeshes.createTorsoMesh(isEnemy = true, isBoss = true)
-        enemyHeadNormal = ShrineMeshes.createEnemyHead(hasHorns = false, isTengu = false)
-        enemyArmorLimb = ShrineMeshes.createLimbMesh(MaterialId.ENEMY_ARMOR)
-        enemyKatana = ShrineMeshes.createKatanaMesh(1.24f, isEnemy = true)
-
-        clothSim.initGl(Vec3(0f, 1.48f, 5.2f), engine.playerYaw)
-        remoteClothSim.initGl(Vec3(0f, 1.48f, -5.2f), 0f)
-
-        beamProgram = 0
-        particleProgram = 0
-        trailProgram = 0
+        // Keep onSurfaceCreated() sub-millisecond so Frame 1 draws immediately and
+        // never triggers SurfaceSyncGroup 1000ms timeouts on slower/virtual GPUs.
+        pbrProgram = 0
         shadowProgram = 0
         glbProgram = 0
         grassProgram = 0
+        beamProgram = 0
+        particleProgram = 0
+        trailProgram = 0
+
+        envProbeTex = 0
+        reflFbo = 0
+        reflColorTex = 0
+        reflDepthRb = 0
         shadowFbo = 0
+        shadowDepthTex = 0
+        shadowColorTex = 0
         currentShadowSize = 0
         shadowFboValid = false
+
+        arenaFloor = null
+        toriiGate = null
+        stoneLantern = null
+        pineTree = null
+        sakuraTree = null
+        bambooCluster = null
+        mountainRing = null
+        moonSphere = null
+        moonBeam = null
+        burningPagoda = null
+        eclipseThrone = null
+        fireWaveArc = null
+        lightningRing = null
+        ironLotusRing = null
+        lightningBoltMesh = null
+        grassField = null
+
+        roninTorso = null
+        roninHead = null
+        roninArmorLimb = null
+        roninKatana = null
+        roninTwinBlade = null
+        roninOdachi = null
+        enemyTorso = null
+        enemyHeadNormal = null
+        enemyHeadHorned = null
+        enemyHeadTengu = null
+        enemyArmorLimb = null
+        enemyKatana = null
+        enemyShield = null
+        enemyNaginata = null
+        enemyOdachi = null
+        enemyDualBlade = null
+        ninjaTorso = null
+        ninjaHead = null
+        warlordTorso = null
+        warlordHead = null
+
+        glbGpuCache.clear()
+        glbKatana = null
+        glbSakura = null
+        glbPlayer = null
+        glbNinja = null
+        glbBoss = null
+
+        uBeamModel = -1
+        uBeamVP = -1
+        uBeamCam = -1
+        uBeamTime = -1
+        uTrailVP = -1
+        uParticleVP = -1
+        uParticleScreenScale = -1
+
+        clothGlReady = false
         firstFrameDrawn = false
         deferredInitStep = 0
         lastSyncedAssetVersion = -1
@@ -262,9 +311,57 @@ class ShrineRenderer(
     private fun stepDeferredGpuInit() {
         when (deferredInitStep) {
             0 -> {
+                envProbeTex = EnvProbeBuilder.createMoonlitCubemap(32)
+                initReflectionFbo()
+                deferredInitStep = 1
+            }
+            1 -> {
+                pbrProgram = ShaderCompiler.compileProgram(ShrineShaders.PBR_VERTEX, ShrineShaders.PBR_FRAGMENT)
+                if (pbrProgram != 0) cachePbrUniforms()
+                deferredInitStep = 2
+            }
+            2 -> {
+                arenaFloor = ShrineMeshes.createArenaFloor(20f)
+                toriiGate = ShrineMeshes.createToriiGate()
+                stoneLantern = ShrineMeshes.createStoneLantern()
+                pineTree = ShrineMeshes.createPineTree()
+                mountainRing = ShrineMeshes.createMountainRing()
+                moonSphere = ShrineMeshes.createMoonSphere()
+                deferredInitStep = 3
+            }
+            3 -> {
+                roninTorso = ShrineMeshes.createTorsoMesh(isEnemy = false, isBoss = false)
+                roninHead = ShrineMeshes.createRoninHeadAndKasa()
+                roninArmorLimb = ShrineMeshes.createLimbMesh(MaterialId.RONIN_ARMOR)
+                roninKatana = ShrineMeshes.createKatanaMesh(1.18f, isEnemy = false)
+
+                enemyTorso = ShrineMeshes.createTorsoMesh(isEnemy = true, isBoss = true)
+                enemyHeadNormal = ShrineMeshes.createEnemyHead(hasHorns = false, isTengu = false)
+                enemyArmorLimb = ShrineMeshes.createLimbMesh(MaterialId.ENEMY_ARMOR)
+                enemyKatana = ShrineMeshes.createKatanaMesh(1.24f, isEnemy = true)
+
+                clothSim.initGl(Vec3(0f, 1.48f, 5.2f), engine.playerYaw)
+                remoteClothSim.initGl(Vec3(0f, 1.48f, -5.2f), 0f)
+                clothGlReady = true
+                deferredInitStep = 4
+            }
+            4 -> {
                 beamProgram = ShaderCompiler.compileProgram(ShrineShaders.BEAM_VERTEX, ShrineShaders.BEAM_FRAGMENT)
+                if (beamProgram != 0) {
+                    uBeamModel = GLES30.glGetUniformLocation(beamProgram, "uModel")
+                    uBeamVP = GLES30.glGetUniformLocation(beamProgram, "uViewProj")
+                    uBeamCam = GLES30.glGetUniformLocation(beamProgram, "uCameraPos")
+                    uBeamTime = GLES30.glGetUniformLocation(beamProgram, "uTime")
+                }
                 particleProgram = ShaderCompiler.compileProgram(ShrineShaders.PARTICLE_VERTEX, ShrineShaders.PARTICLE_FRAGMENT)
+                if (particleProgram != 0) {
+                    uParticleVP = GLES30.glGetUniformLocation(particleProgram, "uViewProj")
+                    uParticleScreenScale = GLES30.glGetUniformLocation(particleProgram, "uScreenScale")
+                }
                 trailProgram = ShaderCompiler.compileProgram(ShrineShaders.TRAIL_VERTEX, ShrineShaders.TRAIL_FRAGMENT)
+                if (trailProgram != 0) {
+                    uTrailVP = GLES30.glGetUniformLocation(trailProgram, "uViewProj")
+                }
                 moonBeam = ShrineMeshes.createMoonBeamCone()
                 sakuraTree = ShrineMeshes.createSakuraTree()
                 bambooCluster = ShrineMeshes.createBambooCluster()
@@ -272,40 +369,41 @@ class ShrineRenderer(
                 playerTrail.initGl()
                 enemyTrail.initGl()
                 remoteTrail.initGl()
-                deferredInitStep = 1
+                deferredInitStep = 5
             }
-            1 -> {
+            5 -> {
                 shadowProgram = ShaderCompiler.compileProgram(ShrineShaders.SHADOW_VERTEX, ShrineShaders.SHADOW_FRAGMENT)
-                uShadowModel = GLES30.glGetUniformLocation(shadowProgram, "uModel")
-                uShadowLVP = GLES30.glGetUniformLocation(shadowProgram, "uLightViewProj")
-                val initialShadowSize = assetManager?.uiState?.value?.graphicsQuality?.shadowMapSize
-                    ?: GraphicsQuality.HIGH.shadowMapSize
-                if (initialShadowSize > 0) {
-                    initOrResizeShadowFbo(initialShadowSize)
+                if (shadowProgram != 0) {
+                    uShadowModel = GLES30.glGetUniformLocation(shadowProgram, "uModel")
+                    uShadowLVP = GLES30.glGetUniformLocation(shadowProgram, "uLightViewProj")
+                    val initialShadowSize = assetManager?.uiState?.value?.graphicsQuality?.shadowMapSize
+                        ?: GraphicsQuality.HIGH.shadowMapSize
+                    if (initialShadowSize > 0) {
+                        initOrResizeShadowFbo(initialShadowSize)
+                    }
                 }
-                deferredInitStep = 2
+                deferredInitStep = 6
             }
-            2 -> {
+            6 -> {
                 grassProgram = ShaderCompiler.compileProgram(ShrineShaders.GRASS_VERTEX, ShrineShaders.GRASS_FRAGMENT)
-                uGrassVP = GLES30.glGetUniformLocation(grassProgram, "uViewProj")
-                uGrassTime = GLES30.glGetUniformLocation(grassProgram, "uTime")
-                uGrassCharPos = GLES30.glGetUniformLocation(grassProgram, "uCharacterPositions")
-                uGrassCamPos = GLES30.glGetUniformLocation(grassProgram, "uCameraPos")
-                grassField = InstancedGrassField(2200).apply { initGl() }
-                deferredInitStep = 3
+                if (grassProgram != 0) {
+                    uGrassVP = GLES30.glGetUniformLocation(grassProgram, "uViewProj")
+                    uGrassTime = GLES30.glGetUniformLocation(grassProgram, "uTime")
+                    uGrassCharPos = GLES30.glGetUniformLocation(grassProgram, "uCharacterPositions")
+                    uGrassCamPos = GLES30.glGetUniformLocation(grassProgram, "uCameraPos")
+                    grassField = InstancedGrassField(2200).apply { initGl() }
+                }
+                deferredInitStep = 7
             }
-            3 -> {
+            7 -> {
                 glbProgram = ShaderCompiler.compileProgram(ShrineShaders.GLB_VERTEX, ShrineShaders.GLB_FRAGMENT)
-                cacheGlbUniforms()
+                if (glbProgram != 0) cacheGlbUniforms()
                 roninTwinBlade = ShrineMeshes.createKatanaMesh(0.96f, isEnemy = false)
                 roninOdachi = ShrineMeshes.createKatanaMesh(1.92f, isEnemy = false)
                 ninjaTorso = ShrineMeshes.createShadowNinjaTorso()
                 ninjaHead = ShrineMeshes.createShadowNinjaHead()
                 warlordTorso = ShrineMeshes.createWarlordTorso()
                 warlordHead = ShrineMeshes.createWarlordHead()
-                deferredInitStep = 4
-            }
-            4 -> {
                 burningPagoda = ShrineMeshes.createBurningPagodaMesh()
                 eclipseThrone = ShrineMeshes.createEclipseThroneMesh()
                 fireWaveArc = ShrineMeshes.createFireWaveArcMesh()
@@ -318,7 +416,7 @@ class ShrineRenderer(
                 enemyNaginata = ShrineMeshes.createNaginataMesh()
                 enemyOdachi = ShrineMeshes.createOdachiMesh()
                 enemyDualBlade = ShrineMeshes.createKatanaMesh(1.15f, isEnemy = true)
-                deferredInitStep = 5
+                deferredInitStep = 8
             }
         }
     }
@@ -491,6 +589,16 @@ class ShrineRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val now = System.nanoTime()
+        if (!firstFrameDrawn) {
+            lastNano = now
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glViewport(0, 0, viewW, viewH)
+            GLES30.glClearColor(0.025f, 0.036f, 0.064f, 1.0f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+            firstFrameDrawn = true
+            return
+        }
+
         val dt = ((now - lastNano) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
         lastNano = now
 
@@ -503,19 +611,20 @@ class ShrineRenderer(
         }
 
         val quality = assetManager?.uiState?.value?.graphicsQuality ?: GraphicsQuality.HIGH
-        if (firstFrameDrawn && deferredInitStep < 5) {
+        if (deferredInitStep < 8) {
             stepDeferredGpuInit()
         }
-        if (deferredInitStep >= 4) {
+        if (deferredInitStep >= 8) {
             syncGitHubGlbModelsIfNeeded()
         }
-        if (deferredInitStep >= 2 && quality.shadowMapSize > 0 && quality.shadowMapSize != currentShadowSize) {
+        if (deferredInitStep >= 6 && quality.shadowMapSize > 0 && quality.shadowMapSize != currentShadowSize) {
             initOrResizeShadowFbo(quality.shadowMapSize)
         }
 
+        val fxReady = deferredInitStep >= 5
         particlePool.petalBudget = quality.petalCount
         particlePool.setChapterAtmosphere(engine.currentChapter)
-        if (deferredInitStep >= 1) {
+        if (fxReady) {
             engine.step(dt, particlePool, playerTrail, enemyTrail, remoteTrail)
         } else {
             engine.step(dt, null, null, null, null)
@@ -528,27 +637,29 @@ class ShrineRenderer(
                     engine.multiplayerMode == MultiplayerMode.NONE -> dt * 0.30f
                 else -> dt
             }
-            clothSim.step(
-                stepDt,
-                engine.simTime,
-                engine.playerPose.collarCenter,
-                engine.playerYaw,
-                engine.playerVel,
-                engine.playerPose.torsoCenter,
-                engine.playerPose.pelvisCenter
-            )
-            if (engine.multiplayerMode != MultiplayerMode.NONE) {
-                remoteClothSim.step(
+            if (clothGlReady) {
+                clothSim.step(
                     stepDt,
                     engine.simTime,
-                    engine.remotePose.collarCenter,
-                    engine.remoteYaw,
-                    engine.remoteVel,
-                    engine.remotePose.torsoCenter,
-                    engine.remotePose.pelvisCenter
+                    engine.playerPose.collarCenter,
+                    engine.playerYaw,
+                    engine.playerVel,
+                    engine.playerPose.torsoCenter,
+                    engine.playerPose.pelvisCenter
                 )
+                if (engine.multiplayerMode != MultiplayerMode.NONE) {
+                    remoteClothSim.step(
+                        stepDt,
+                        engine.simTime,
+                        engine.remotePose.collarCenter,
+                        engine.remoteYaw,
+                        engine.remoteVel,
+                        engine.remotePose.torsoCenter,
+                        engine.remotePose.pelvisCenter
+                    )
+                }
             }
-            if (deferredInitStep >= 1) {
+            if (fxReady) {
                 particlePool.update(stepDt, engine.simTime)
                 playerTrail.update(stepDt)
                 enemyTrail.update(stepDt)
@@ -579,15 +690,16 @@ class ShrineRenderer(
         Matrix.orthoM(lightProjMat, 0, -16f, 16f, -16f, 16f, 2f, 52f)
         Matrix.multiplyMM(lightViewProjMat, 0, lightProjMat, 0, lightViewMat, 0)
 
-        val shadowsActive = firstFrameDrawn && shadowProgram != 0 && quality.shadowMapSize > 0 && shadowFboValid
+        val pbrReady = deferredInitStep >= 4 && pbrProgram != 0 && envProbeTex != 0 && reflColorTex != 0
+        val shadowsActive = pbrReady && deferredInitStep >= 6 && shadowProgram != 0 && quality.shadowMapSize > 0 && shadowFboValid
 
-        // Pass 0: Directional Moonlight Shadow Map (skipped on Frame 1 for instant SurfaceSyncGroup readiness)
+        // Pass 0: Directional Moonlight Shadow Map
         if (shadowsActive) {
             renderShadowPass()
         }
 
-        // Pass 1: Planar Wet-Stone Reflection FBO (skipped on Frame 1)
-        if (firstFrameDrawn) {
+        // Pass 1: Planar Wet-Stone Reflection FBO
+        if (pbrReady && reflFbo != 0) {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, reflFbo)
             GLES30.glViewport(0, 0, reflW, reflH)
             GLES30.glClearColor(0.032f, 0.045f, 0.078f, 1.0f)
@@ -607,15 +719,18 @@ class ShrineRenderer(
         }
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        renderPbrScene(isReflectionPass = false, shadowsActive = shadowsActive)
-        if (firstFrameDrawn) {
-            renderGlbPropsAndCharacters(shadowsActive = shadowsActive)
-            renderInstancedGrass(quality.grassCount)
+        if (pbrReady) {
+            renderPbrScene(isReflectionPass = false, shadowsActive = shadowsActive)
+            if (deferredInitStep >= 8) {
+                renderGlbPropsAndCharacters(shadowsActive = shadowsActive)
+            }
+            if (deferredInitStep >= 7) {
+                renderInstancedGrass(quality.grassCount)
+            }
+            renderVolumetricMoonBeams()
+            renderBladeTrails()
+            renderPooledParticles()
         }
-        renderVolumetricMoonBeams()
-        renderBladeTrails()
-        renderPooledParticles()
-        firstFrameDrawn = true
     }
 
     private fun renderShadowPass() {
@@ -872,9 +987,11 @@ class ShrineRenderer(
                 offhandWeapon = pOffhand,
                 bladeGlow = playerBladeGlow
             )
-            GLES30.glDisable(GLES30.GL_CULL_FACE)
-            drawWithModel(clothSim.gpuMesh, identityMat)
-            GLES30.glEnable(GLES30.GL_CULL_FACE)
+            if (clothGlReady && clothSim.gpuMesh != null) {
+                GLES30.glDisable(GLES30.GL_CULL_FACE)
+                drawWithModel(clothSim.gpuMesh, identityMat)
+                GLES30.glEnable(GLES30.GL_CULL_FACE)
+            }
         }
 
         // Ghostly Cyan-Mist Afterimages during Perfect Step-Dodge slow-motion
@@ -929,9 +1046,11 @@ class ShrineRenderer(
                 offhandWeapon = rOffhand,
                 bladeGlow = rGlow
             )
-            GLES30.glDisable(GLES30.GL_CULL_FACE)
-            drawWithModel(remoteClothSim.gpuMesh, identityMat)
-            GLES30.glEnable(GLES30.GL_CULL_FACE)
+            if (clothGlReady && remoteClothSim.gpuMesh != null) {
+                GLES30.glDisable(GLES30.GL_CULL_FACE)
+                drawWithModel(remoteClothSim.gpuMesh, identityMat)
+                GLES30.glEnable(GLES30.GL_CULL_FACE)
+            }
         }
 
         // Chapter 1 Stages 1–9 Shadow Ninjas OR Stage 10 Corrupted Warlord / Legacy Story Boss
@@ -1193,14 +1312,9 @@ class ShrineRenderer(
         GLES30.glDepthMask(false)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        val uBModel = GLES30.glGetUniformLocation(beamProgram, "uModel")
-        val uBVP = GLES30.glGetUniformLocation(beamProgram, "uViewProj")
-        val uBCam = GLES30.glGetUniformLocation(beamProgram, "uCameraPos")
-        val uBTime = GLES30.glGetUniformLocation(beamProgram, "uTime")
-
-        GLES30.glUniformMatrix4fv(uBVP, 1, false, viewProjMat, 0)
-        GLES30.glUniform3f(uBCam, engine.cameraEye.x, engine.cameraEye.y, engine.cameraEye.z)
-        GLES30.glUniform1f(uBTime, engine.simTime)
+        GLES30.glUniformMatrix4fv(uBeamVP, 1, false, viewProjMat, 0)
+        GLES30.glUniform3f(uBeamCam, engine.cameraEye.x, engine.cameraEye.y, engine.cameraEye.z)
+        GLES30.glUniform1f(uBeamTime, engine.simTime)
 
         val beamPositions = arrayOf(
             floatArrayOf(0f, 0f, 0f),
@@ -1212,7 +1326,7 @@ class ShrineRenderer(
             Matrix.translateM(modelMat, 0, bp[0], bp[1], bp[2])
             Matrix.rotateM(modelMat, 0, -24f, 0f, 0f, 1f)
             Matrix.rotateM(modelMat, 0, 18f, 1f, 0f, 0f)
-            GLES30.glUniformMatrix4fv(uBModel, 1, false, modelMat, 0)
+            GLES30.glUniformMatrix4fv(uBeamModel, 1, false, modelMat, 0)
             moonBeam?.draw()
         }
 
@@ -1222,14 +1336,13 @@ class ShrineRenderer(
     }
 
     private fun renderBladeTrails() {
-        if (trailProgram == 0 || deferredInitStep < 1) return
+        if (trailProgram == 0 || deferredInitStep < 5) return
         GLES30.glUseProgram(trailProgram)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glDepthMask(false)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        val uTVP = GLES30.glGetUniformLocation(trailProgram, "uViewProj")
-        GLES30.glUniformMatrix4fv(uTVP, 1, false, viewProjMat, 0)
+        GLES30.glUniformMatrix4fv(uTrailVP, 1, false, viewProjMat, 0)
         playerTrail.draw()
         if (engine.multiplayerMode != MultiplayerMode.NONE) remoteTrail.draw()
         if (engine.multiplayerMode != MultiplayerMode.HONOR_DUEL_1V1) enemyTrail.draw()
@@ -1240,16 +1353,14 @@ class ShrineRenderer(
     }
 
     private fun renderPooledParticles() {
-        if (particleProgram == 0 || deferredInitStep < 1) return
+        if (particleProgram == 0 || deferredInitStep < 5) return
         GLES30.glUseProgram(particleProgram)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE)
         GLES30.glDepthMask(false)
 
-        val uPVP = GLES30.glGetUniformLocation(particleProgram, "uViewProj")
-        val uPSS = GLES30.glGetUniformLocation(particleProgram, "uScreenScale")
-        GLES30.glUniformMatrix4fv(uPVP, 1, false, viewProjMat, 0)
-        GLES30.glUniform1f(uPSS, viewH / 720f * 4.5f)
+        GLES30.glUniformMatrix4fv(uParticleVP, 1, false, viewProjMat, 0)
+        GLES30.glUniform1f(uParticleScreenScale, viewH / 720f * 4.5f)
         particlePool.draw()
 
         GLES30.glDepthMask(true)

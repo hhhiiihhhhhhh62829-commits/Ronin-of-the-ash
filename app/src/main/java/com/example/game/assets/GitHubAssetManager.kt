@@ -59,8 +59,8 @@ data class GitHubAssetsUiState(
 class GitHubAssetManager(context: Context) {
 
     private val appContext = context.applicationContext
-    private val cacheDir = File(appContext.cacheDir, "ronin_glb_cache").apply { mkdirs() }
-    private val prefs = appContext.getSharedPreferences("ronin_graphics_and_assets", Context.MODE_PRIVATE)
+    private val cacheDir by lazy { File(appContext.cacheDir, "ronin_glb_cache").apply { mkdirs() } }
+    private val prefs by lazy { appContext.getSharedPreferences("ronin_graphics_and_assets", Context.MODE_PRIVATE) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val http = OkHttpClient.Builder()
@@ -71,16 +71,7 @@ class GitHubAssetManager(context: Context) {
     private val parsedModels = ConcurrentHashMap<String, ParsedGlbModel>()
     private val animationClips = ConcurrentHashMap<String, GlbAnimationClip>()
 
-    private val _uiState = MutableStateFlow(
-        GitHubAssetsUiState(
-            playerSlotSelection = prefs.getString("slot_player", "AUTO") ?: "AUTO",
-            ninjaSlotSelection = prefs.getString("slot_ninja", "AUTO") ?: "AUTO",
-            bossSlotSelection = prefs.getString("slot_boss", "AUTO") ?: "AUTO",
-            graphicsQuality = GraphicsQuality.entries.firstOrNull {
-                it.name == prefs.getString("graphics_quality", GraphicsQuality.HIGH.name)
-            } ?: GraphicsQuality.HIGH
-        )
-    )
+    private val _uiState = MutableStateFlow(GitHubAssetsUiState())
     val uiState: StateFlow<GitHubAssetsUiState> = _uiState.asStateFlow()
 
     @Volatile var assetVersion = 1
@@ -141,47 +132,62 @@ class GitHubAssetManager(context: Context) {
     }
 
     init {
-        refreshAssetsAsync()
+        scope.launch {
+            _uiState.value = _uiState.value.copy(
+                playerSlotSelection = prefs.getString("slot_player", "AUTO") ?: "AUTO",
+                ninjaSlotSelection = prefs.getString("slot_ninja", "AUTO") ?: "AUTO",
+                bossSlotSelection = prefs.getString("slot_boss", "AUTO") ?: "AUTO",
+                graphicsQuality = GraphicsQuality.entries.firstOrNull {
+                    it.name == prefs.getString("graphics_quality", GraphicsQuality.HIGH.name)
+                } ?: GraphicsQuality.HIGH
+            )
+            refreshAssetsInternal()
+        }
     }
 
     fun refreshAssetsAsync() {
         if (_uiState.value.isRefreshing) return
         scope.launch {
-            _uiState.value = _uiState.value.copy(
-                isRefreshing = true,
-                statusText = "Querying GitHub API ($REPO_NAME)..."
-            )
-            try {
-                val entries = discoverGlbFiles(API_ROOT)
-                if (entries.isNotEmpty()) {
-                    saveCachedManifest(entries)
-                    _uiState.value = _uiState.value.copy(
-                        discoveredGlbs = entries,
-                        offlineFallback = false,
-                        statusText = "Found ${entries.size} .glb assets — loading via jsDelivr..."
-                    )
-                    loadKnownAndSelectedAssets(entries)
-                } else {
-                    val cached = loadCachedManifest()
-                    _uiState.value = _uiState.value.copy(
-                        isRefreshing = false,
-                        offlineFallback = true,
-                        discoveredGlbs = cached,
-                        statusText = if (cached.isNotEmpty()) "Offline cache active (${cached.size} assets)" else "Using high-detail procedural fallback"
-                    )
-                    if (cached.isNotEmpty()) loadKnownAndSelectedAssets(cached)
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "Asset discovery error: ${t.message}")
+            refreshAssetsInternal()
+        }
+    }
+
+    private fun refreshAssetsInternal() {
+        if (_uiState.value.isRefreshing) return
+        _uiState.value = _uiState.value.copy(
+            isRefreshing = true,
+            statusText = "Querying GitHub API ($REPO_NAME)..."
+        )
+        try {
+            val entries = discoverGlbFiles(API_ROOT)
+            if (entries.isNotEmpty()) {
+                saveCachedManifest(entries)
+                _uiState.value = _uiState.value.copy(
+                    discoveredGlbs = entries,
+                    offlineFallback = false,
+                    statusText = "Found ${entries.size} .glb assets — loading via jsDelivr..."
+                )
+                loadKnownAndSelectedAssets(entries)
+            } else {
                 val cached = loadCachedManifest()
                 _uiState.value = _uiState.value.copy(
                     isRefreshing = false,
                     offlineFallback = true,
                     discoveredGlbs = cached,
-                    statusText = "Offline safe fallback active"
+                    statusText = if (cached.isNotEmpty()) "Offline cache active (${cached.size} assets)" else "Using high-detail procedural fallback"
                 )
                 if (cached.isNotEmpty()) loadKnownAndSelectedAssets(cached)
             }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Asset discovery error: ${t.message}")
+            val cached = loadCachedManifest()
+            _uiState.value = _uiState.value.copy(
+                isRefreshing = false,
+                offlineFallback = true,
+                discoveredGlbs = cached,
+                statusText = "Offline safe fallback active"
+            )
+            if (cached.isNotEmpty()) loadKnownAndSelectedAssets(cached)
         }
     }
 

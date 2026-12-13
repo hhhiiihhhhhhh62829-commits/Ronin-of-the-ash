@@ -19,6 +19,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.game.RoninViewModel
 import com.example.ui.components.GameHudOverlay
 import com.example.ui.theme.RoninTheme
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
 
 class MainActivity : ComponentActivity() {
 
@@ -45,7 +48,7 @@ class MainActivity : ComponentActivity() {
                         factory = { ctx ->
                             GLSurfaceView(ctx).apply {
                                 setEGLContextClientVersion(3)
-                                setEGLConfigChooser(8, 8, 8, 8, 24, 0)
+                                setEGLConfigChooser(SafeEs3ConfigChooser())
                                 preserveEGLContextOnPause = true
                                 setRenderer(viewModel.createRenderer())
                                 renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
@@ -107,7 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         glSurfaceView?.onResume()
         viewModel.onAppResume()
-        hideSystemBars()
+        window.decorView.post { hideSystemBars() }
     }
 
     override fun onPause() {
@@ -120,5 +123,53 @@ class MainActivity : ComponentActivity() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+}
+
+private class SafeEs3ConfigChooser : GLSurfaceView.EGLConfigChooser {
+    override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+        val es2Bit = 0x0004
+        val candidates = arrayOf(
+            intArrayOf(
+                EGL10.EGL_RED_SIZE, 8,
+                EGL10.EGL_GREEN_SIZE, 8,
+                EGL10.EGL_BLUE_SIZE, 8,
+                EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 24,
+                EGL10.EGL_RENDERABLE_TYPE, es2Bit,
+                EGL10.EGL_NONE
+            ),
+            intArrayOf(
+                EGL10.EGL_RED_SIZE, 8,
+                EGL10.EGL_GREEN_SIZE, 8,
+                EGL10.EGL_BLUE_SIZE, 8,
+                EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 16,
+                EGL10.EGL_RENDERABLE_TYPE, es2Bit,
+                EGL10.EGL_NONE
+            ),
+            intArrayOf(
+                EGL10.EGL_DEPTH_SIZE, 16,
+                EGL10.EGL_RENDERABLE_TYPE, es2Bit,
+                EGL10.EGL_NONE
+            ),
+            intArrayOf(
+                EGL10.EGL_RENDERABLE_TYPE, es2Bit,
+                EGL10.EGL_NONE
+            )
+        )
+
+        val numConfigs = IntArray(1)
+        for (spec in candidates) {
+            if (!egl.eglChooseConfig(display, spec, null, 0, numConfigs) || numConfigs[0] <= 0) {
+                continue
+            }
+            val configs = arrayOfNulls<EGLConfig>(numConfigs[0])
+            if (egl.eglChooseConfig(display, spec, configs, configs.size, numConfigs)) {
+                val chosen = configs.firstOrNull { it != null }
+                if (chosen != null) return chosen
+            }
+        }
+        throw IllegalStateException("No compatible OpenGL ES EGLConfig available")
     }
 }
