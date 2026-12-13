@@ -3,6 +3,8 @@ package com.example.game.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
@@ -10,15 +12,18 @@ import kotlin.random.Random
 
 /**
  * Zero-asset procedural PCM combat sound synthesizer using pre-rendered static AudioTracks.
- * Delivers instant low-latency steel deflects, clashes, blade whooshes, and warning gongs.
+ * Initializes asynchronously off the UI thread to keep startup instant, while delivering
+ * low-latency steel deflects, clashes, blade whooshes, and warning gongs.
  */
 class CombatAudioEngine {
 
     private val sampleRate = 22050
-    private val tracks = mutableMapOf<SoundKind, AudioTrack>()
+    private val tracks = ConcurrentHashMap<SoundKind, AudioTrack>()
 
     @Volatile
     var enabled: Boolean = true
+    @Volatile
+    private var released = false
 
     enum class SoundKind {
         SLASH_WHOOSH,
@@ -32,22 +37,35 @@ class CombatAudioEngine {
     }
 
     init {
-        try {
-            tracks[SoundKind.SLASH_WHOOSH] = buildTrack(synthWhoosh(0.18f))
-            tracks[SoundKind.DEFLECT_CLANG] = buildTrack(synthMetallicClang(0.50f, highPitch = true))
-            tracks[SoundKind.GUARD_BLOCK] = buildTrack(synthMetallicClang(0.28f, highPitch = false))
-            tracks[SoundKind.HEAVY_HIT] = buildTrack(synthHeavyImpact(0.35f))
-            tracks[SoundKind.PERILOUS_GONG] = buildTrack(synthGong(0.65f))
-            tracks[SoundKind.DEATHBLOW] = buildTrack(synthDeathblow(0.70f))
-            tracks[SoundKind.FIRE_WAVE] = buildTrack(synthWhoosh(0.45f))
-            tracks[SoundKind.LIGHTNING_SLAM] = buildTrack(synthHeavyImpact(0.55f))
-        } catch (_: Throwable) {
-            // Gracefully ignore if host/test environment lacks audio hardware
+        thread(isDaemon = true, name = "CombatAudioInit") {
+            val entries = listOf(
+                SoundKind.SLASH_WHOOSH to { synthWhoosh(0.18f) },
+                SoundKind.DEFLECT_CLANG to { synthMetallicClang(0.50f, highPitch = true) },
+                SoundKind.GUARD_BLOCK to { synthMetallicClang(0.28f, highPitch = false) },
+                SoundKind.HEAVY_HIT to { synthHeavyImpact(0.35f) },
+                SoundKind.PERILOUS_GONG to { synthGong(0.65f) },
+                SoundKind.DEATHBLOW to { synthDeathblow(0.70f) },
+                SoundKind.FIRE_WAVE to { synthWhoosh(0.45f) },
+                SoundKind.LIGHTNING_SLAM to { synthHeavyImpact(0.55f) }
+            )
+            for ((kind, gen) in entries) {
+                if (released) break
+                try {
+                    val track = buildTrack(gen())
+                    if (released) {
+                        track.release()
+                    } else {
+                        tracks[kind] = track
+                    }
+                } catch (_: Throwable) {
+                    // Gracefully ignore if host/test environment lacks audio hardware
+                }
+            }
         }
     }
 
     fun play(kind: SoundKind) {
-        if (!enabled) return
+        if (!enabled || released) return
         val track = tracks[kind] ?: return
         try {
             if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
@@ -60,6 +78,7 @@ class CombatAudioEngine {
     }
 
     fun release() {
+        released = true
         for (t in tracks.values) {
             try {
                 t.release()

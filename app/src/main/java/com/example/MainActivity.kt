@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        hideSystemBars()
+        window.decorView.post { hideSystemBars() }
         viewModel.handleDeepLink(intent?.data)
 
         setContent {
