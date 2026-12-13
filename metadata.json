@@ -1,0 +1,6 @@
+{
+  "name": "Ronin of the Ash",
+  "description": "Console-grade 3D dark-fantasy samurai swordfighting game set in a moonlit mountain shrine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Ronin of the Ash</string>
+    <string name="title_subtitle">MOONLIT SHRINE DUEL</string>
+    <string name="action_enter_shrine">ENTER THE SHRINE</string>
+    <string name="action_resume">RESUME DUEL</string>
+    <string name="action_restart">REKINDLE DUEL</string>
+    <string name="action_deflect">DEFLECT</string>
+    <string name="action_light_slash">SLASH</string>
+    <string name="action_heavy_thrust">THRUST</string>
+    <string name="action_step_dodge">DODGE</string>
+    <string name="action_shinobi_art">ASH ART</string>
+    <string name="action_jump">LEAP</string>
+    <string name="action_lock_on">LOCK</string>
+    <string name="status_posture">POSTURE</string>
+    <string name="status_vitality">VITALITY</string>
+    <string name="status_shinobi_spirit">SPIRIT</string>
+    <string name="banner_deathblow">DEATHBLOW</string>
+    <string name="banner_deflected">DEFLECTED</string>
+    <string name="banner_shinobi_executed">IMMORTAL SEVERED</string>
+    <string name="banner_fallen">DEATH</string>
+    <string name="banner_victory">SHRINE CLEANSED</string>
+    <string name="wave_label">DUEL %1$d / %2$d</string>
+    <string name="deflect_count_label">PARRIES: %1$d</string>
+    <string name="cd_pause">Pause game</string>
+    <string name="cd_audio_toggle">Toggle combat audio</string>
+    <string name="cd_lock_on">Toggle enemy lock-on</string>
+    <string name="cd_haptics_toggle">Toggle haptics</string>
+</resources>
